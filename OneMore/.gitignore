@@ -1,0 +1,9 @@
+# hasil kompilasi dan rilis: jangan masuk repositori (rilis diunggah ke GitHub Releases)
+build/
+dist/
+out/
+*.class
+*.jar
+nbproject/private/
+# driver JDBC diunduh sendiri (lihat lib/LIHAT-DULU.txt)
+lib/*.jar
