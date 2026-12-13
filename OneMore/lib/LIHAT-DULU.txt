@@ -1,6 +1,0 @@
-Taruh driver JDBC di folder ini:
-
-  mysql-connector-j.jar      (unduh "MySQL Connector/J" dari dev.mysql.com, ganti nama jadi ini)
-  atau mariadb-java-client.jar   (XAMPP memakai MariaDB; driver ini juga bisa)
-
-Cukup salah satu. JAR game membacanya lewat Class-Path di manifest.

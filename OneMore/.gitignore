@@ -1,9 +1,11 @@
-# hasil kompilasi dan rilis: jangan masuk repositori (rilis diunggah ke GitHub Releases)
+# hasil kompilasi jangan masuk repo (syarat panduan)
+target/
 build/
 dist/
-out/
 *.class
 *.jar
 nbproject/private/
-# driver JDBC diunduh sendiri (lihat lib/LIHAT-DULU.txt)
-lib/*.jar
+.idea/
+*.iml
+# jangan pernah commit sandi database
+db.properties

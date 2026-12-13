@@ -1,8 +1,7 @@
 package onemore.exception;
 
-// Atribusi AI: dibantu Claude (Anthropic) untuk membuat hierarki eksepsi buatan sendiri dengan pesan ramah pengguna (syarat 4).
-/** Gagal bicara dengan MySQL (server mati, tabel belum ada, atau query ditolak). */
-public class DatabaseException extends GameException {
+/** Kesalahan database: MySQL mati, driver hilang, tabel belum dibuat, query gagal. */
+public class DatabaseException extends OneMoreException {
     private static final long serialVersionUID = 1L;
 
     public DatabaseException(String message) {

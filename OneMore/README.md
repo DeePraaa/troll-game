@@ -1,81 +1,83 @@
-# One More
+# ONE MORE (Game)
 
-Game platformer 2D bergaya "troll": level terlihat gampang, tetapi lantai, pintu, dan duri sering berbohong.
-Proyek mandiri PBO II (kategori **Game**), Politeknik Negeri Medan, Semester Ganjil 2026/2027.
+Game platformer "troll" ala *Level Devil*: 10 level penuh jebakan, mati berkali-kali, dan satu tujuan,
+sampai ke pintu keluar. Dibuat dengan Java 17, Swing/Java2D (tanpa game engine), dan MySQL.
+Proyek mandiri mata kuliah PBO II, Politeknik Negeri Medan.
+
+![Diagram kelas](docs/class-diagram.png)
 
 ## 1. Deskripsi
 
-Pemain menamatkan 10 level dengan jumlah mati sesedikit dan waktu secepat mungkin. Setiap level berisi
-jebakan yang berperilaku berbeda (duri tersembunyi, lantai runtuh, pintu kabur, gravitasi terbalik, dan lain-lain).
-Begitu 10 level tamat dalam satu run, skor masuk papan skor di MySQL atas nama profil pemain.
+**Masalah:** game platformer "troll" sering dibuat tanpa catatan: pemain tidak tahu sudah mati berapa kali di tiap level
+dan tidak bisa membandingkan hasil dengan orang lain. **Solusi:** ONE MORE adalah game 2D (Java 17, Swing/Java2D tanpa
+game engine, MySQL) dengan 10 level penuh jebakan, profil pemain per nama, dan papan skor di database: mati paling sedikit
+dulu, lalu waktu tercepat. **Pengguna:** pemain santai di PC, dan admin yang mengelola data pemain lewat layar admin.
 
-Aplikasi desktop Java 17, antarmuka Swing + Java2D (tanpa game engine), basis data MySQL lewat JDBC.
+Proyek mandiri mata kuliah PBO II, Prodi D-4 TRPL, Politeknik Negeri Medan. Kategori: Game.
+
+![Diagram kelas](docs/class-diagram.png)
 
 ## 2. Fitur
 
-- 10 level, 18 jenis jebakan/objek, titik simpan (bendera), pegas, pembalik gravitasi dan kontrol.
-- Game loop di thread terpisah (60 langkah/detik, fixed timestep) yang aman dihentikan saat jendela ditutup.
-- **Profil pemain di MySQL**: tambah, lihat, ubah nama, hapus (menu PROFIL, dialog Swing + validasi nama).
-- **Papan skor di MySQL**: urut peringkat / waktu / nama (tombol S), saring per pemain (F), **ekspor CSV** (E, ke `~/onemore-skor.csv`).
-- **Simpan dan lanjutkan** memakai berkas di folder pengguna (progres level dan catatan run berjalan).
-- Pengaturan volume musik dan efek suara. Jika MySQL mati, game tetap bisa dimainkan; hanya profil dan papan skor yang menampilkan pesan ramah.
+- 10 level, 18 jenis jebakan (duri palsu, lantai runtuh, pintu kabur, pembalik gravitasi/kontrol, gergaji, dll.).
+- Profil pemain per nama (huruf besar/kecil dianggap sama): level terbuka, mati per level, dan waktu tersimpan di MySQL dengan cadangan file.
+- Simpan dan lanjutkan: tombol **SIMPAN** di menu jeda dan simpan otomatis ke berkas `~/.onemore/players/`; progres terbaca lagi saat nama yang sama dimasukkan.
+- Leaderboard dari database, lengkap dengan mati per level.
+- **Layar admin** (ikon orang kecil di pojok kanan atas menu): tambah, lihat, ubah nama, hapus pemain dengan validasi, serta ekspor dan impor CSV.
+- Pengaturan kontrol dan suara (musik dan efek), seluruh tampilan berbahasa Indonesia.
 
-Kontrol: panah/A-D bergerak, W/Spasi/panah atas lompat, R ulang dari titik simpan, T ulang level, P/Esc jeda.
+## 3. Cara menjalankan
 
-## 3. Cara Menjalankan
+Kebutuhan: JDK 17, NetBeans, XAMPP (MySQL), MySQL Connector/J (JAR driver), JUnit 5 (untuk tes).
 
-Kebutuhan: JDK 17+, MySQL/MariaDB (XAMPP cukup), driver JDBC.
+1. Nyalakan MySQL di XAMPP. Buka phpMyAdmin, tab **SQL**, tempel seluruh isi `sql/onemore.sql` (sudah berisi data contoh), klik **Kirim**.
+2. Buka proyek di NetBeans (File > Open Project). Klik kanan **Libraries** > Add JAR/Folder > pilih `mysql-connector-j-*.jar`.
+3. Klik kanan proyek > **Run** (main class `onemore.Main`). Atau **Clean and Build**, lalu `java -jar dist/OneMore.jar` (folder `dist/lib` harus ikut di sebelahnya).
+4. Tes: tambahkan JUnit 5 ke **Test Libraries**, lalu klik kanan proyek > **Test**.
+5. Pengaturan database selain bawaan XAMPP (root, tanpa sandi): buat `~/.onemore/db.properties` berisi `host`, `port`, `name`, `user`, `password`. File ini tidak masuk repo.
 
-1. Nyalakan MySQL di XAMPP, buka phpMyAdmin, tab **SQL**, tempel isi `onemore.sql`, klik Kirim.
-   (Skrip membuat ulang tabel dan mengisi data contoh.)
-2. Taruh driver JDBC di folder `lib/` (lihat `lib/LIHAT-DULU.txt`): `mysql-connector-j.jar` atau `mariadb-java-client.jar`.
-3. Build + uji + JAR: `scripts/build.sh` (hasil: `dist/OneMore.jar`). Atau buka folder ini di NetBeans (Java 17).
-4. Jalankan: `java -jar dist/OneMore.jar` (folder `lib/` harus sejajar dengan JAR).
+Kalau MySQL mati atau driver belum ditambahkan, game tetap bisa dimainkan: data pemain disimpan di berkas dan hanya leaderboard yang tidak tersedia.
+Kontrol bisa dilihat dan diubah di menu Pengaturan (tab KONTROL).
 
-Pengaturan database lain: `java -Donemore.db.host=... -Donemore.db.port=... -Donemore.db.name=... -Donemore.db.user=... -Donemore.db.password=... -jar OneMore.jar`
+## 4. Struktur paket
 
-Pengujian: `scripts/build.sh` menjalankan 49 kasus uji JUnit 5 (uji integrasi MySQL dilewati otomatis bila MySQL mati).
+Paket mengikuti MVC (`src/main/java/onemore/`):
 
-## 4. Struktur Paket
+| Paket | Isi |
+|---|---|
+| `model` | `GameObject` (abstrak) -> `Player`, `Trap` -> 18 jebakan; `Level`, `TrapFactory`, `PlayerProfile`, `ScoreEntry`, `Exportable`, `Run`, `Progress`, `ModelEvents` |
+| `dao` | interface `PlayerDao`, `ScoreDao`; `MySqlPlayerDao`, `FilePlayerDao`, `MySqlScoreDao`; `DbConnection`, `DbConfig` |
+| `controller` | `GameSession` (alur permainan), `GameLoop` (thread game loop), `PlayerService`, `ScoreService`, `CsvService`, `NameValidator` |
+| `view` | `GamePanel`, `Renderer` (semua kode gambar), `AdminDialog`, `Audio` |
+| `exception` | `OneMoreException` -> `DatabaseException`, `StorageException`, `ValidationException`, `PlayerNotFoundException` |
 
-```
-src/onemore/
-├── Main.java                titik masuk
-├── exception/               GameException (induk) + InvalidInput, Database, SaveFile, LevelFormat
-├── model/                   Trap (abstract) + 18 turunan, Level, Player, TrapFactory, Persistable (interface),
-│                            Progress, RunRecord, PlayerProfile, ScoreEntry, ProfileNameValidator  (logika murni, tanpa kode gambar)
-├── dao/                     ScoreDao, ProfileDao (interface), MySqlScoreDao, MySqlProfileDao, DbConnection
-├── controller/              GameEngine, GameLoop, LeaderboardController, ProfileService, GameEvent, RunSummary
-├── view/                    GamePanel, ProfileDialog, TrapPainters
-└── util/                    Audio, CsvExporter, AppLog
-test/onemore/...             JUnit 5
-docs/class-diagram.md        class diagram akhir (Mermaid)
-```
+Lokasi tiap syarat teknis:
 
-Class diagram akhir: [`docs/class-diagram.md`](docs/class-diagram.md).
+| Syarat | Di mana |
+|---|---|
+| 1. Abstract class + interface | `GameObject` (diturunkan `Player`, `Trap`, keduanya meng-override `getBounds()`); `Exportable` (`PlayerProfile`, `ScoreEntry`, untuk CSV); `PlayerDao` (dua implementasi) |
+| 2. Polimorfisme + relasi | `Level` memproses `List<Trap>` lewat `isDeadly()/update()/onStageLoaded()` tanpa `instanceof`; `Renderer` memilih pelukis lewat tabel kelas. Domain: Player, Trap, Level, PlayerProfile, ScoreEntry, Run |
+| 3. Generic + Comparator/lambda | `ScoreEntry.RANKING`, `ScoreService.filterByName` (stream + lambda), `bestPerPlayer` (`Map`) |
+| 4. Eksepsi | induk `OneMoreException` + 4 turunan, pesan berbahasa Indonesia, tanpa `catch` kosong, input salah hanya menampilkan pesan |
+| 5. MySQL + DAO + berkas | `MySqlPlayerDao`, `MySqlScoreDao` dengan `PreparedStatement`; ekspor/impor CSV di `CsvService` |
+| 6. GUI + thread | `AdminDialog` (CRUD + validasi, semua lewat `SwingWorker`); `GameLoop` di thread terpisah yang aman dihentikan |
+| 7. MVC + pola desain | paket di atas; pola Factory Method (`TrapFactory`), DAO (`PlayerDao`), Observer (`ModelEvents`), masing-masing dengan komentar alasan di kodenya |
+| 8. Tes + dokumentasi | 48 tes JUnit di `src/test/java/onemore`, JavaDoc, diagram kelas, README ini |
 
-Ringkasan pemenuhan 8 syarat teknis:
+**Pola desain** (alasan tiga kalimat dan dua kemungkinan nyata ada di komentar atas kelasnya):
+`TrapFactory` (jebakan baru cukup satu kelas dan satu baris, dan peta bisa datang dari sumber lain),
+`PlayerDao` (MySQL mati diganti file, dan tes memakai DAO palsu), `ModelEvents` (simpan otomatis tanpa model mengenal database).
 
-| # | Syarat | Wujud di kode |
-|---|---|---|
-| 1 | Abstract class + interface | `Trap` (18 turunan override `update/getBounds/isDeadly/...`); `Persistable` dipakai `Progress` dan `RunRecord`; `ScoreDao`/`ProfileDao` dipakai implementasi MySQL dan DAO palsu pada uji |
-| 2 | Polimorfisme + relasi | `Level.step` memproses `List<Trap>` lewat method virtual, tanpa `instanceof`; `TrapPainters` memilih pelukis lewat tabel kelas; 7+ kelas domain (lihat diagram) |
-| 3 | Generic + Collection | `List`, `Map<Character,TrapCreator>`, `Map<Class,BiConsumer>`; `Comparator`/lambda di `ScoreEntry`, `LeaderboardController.arrange` |
-| 4 | Eksepsi | `GameException` + 4 turunan; pesan ramah; tidak ada `catch` kosong |
-| 5 | Berkas + DB | MySQL via JDBC, DAO, `PreparedStatement`; ekspor CSV; simpan/lanjut lewat berkas |
-| 6 | GUI + thread | Swing + validasi; CRUD profil di `ProfileDialog`; `SwingWorker`; `GameLoop` thread aman berhenti |
-| 7 | MVC + pattern | paket `model`/`dao`/`controller`/`view`; **Factory Method** di `TrapFactory` (komentar alasan + 2 kemungkinan nyata) |
-| 8 | Uji + dokumentasi + rilis | 49 uji JUnit (batas + keadaan gagal), JavaDoc, README ini, class diagram, JAR di GitHub Releases |
+**Pengujian** (klik kanan proyek > Test): batas nama 1 dan 16/17 karakter, nama kosong dan karakter terlarang (kasus gagal), peringkat skor,
+fisika pemain, pembuatan level, CSV (batas `completed` 0/10/11, header salah, baris rusak), `PlayerService` dengan DAO palsu
+(nama kembar, ubah, hapus, database mati), dan `GameSession` (mati, pindah level, tamat run).
 
 ## 5. Atribusi AI
 
-Claude (Anthropic) membantu pada versi ini. Setiap file Java yang dibantu memuat komentar `// Atribusi AI: ...`
-tepat di atas kelasnya yang menyebut bagian dan tujuannya. Ringkasannya:
+Proyek ini dikerjakan dengan bantuan **Claude (Anthropic)**. Komentar `[AI-assisted: ...]` ada di atas kelas yang dibantu AI.
 
-- Merombak kode awal (semua dalam satu paket default) menjadi paket `exception/model/dao/controller/view/util`.
-- Memecah `Trap.java` menjadi satu file per kelas dan memindahkan kode gambar ke `view/TrapPainters`.
-- Menulis `GameEngine`, `GameLoop`, `LeaderboardController`, `ProfileService`, DAO MySQL, `ProfileDialog`, `CsvExporter`.
-- Menghapus `instanceof` dari `Level`, mengganti `catch` kosong dengan eksepsi/log, menambah `TrapFactory`.
-- Menulis 49 kasus uji JUnit, skrip `onemore.sql` baru, dan dokumen ini.
+- Kerangka awal game: fisika, level, jebakan, menu, perbaikan bug, terjemahan tampilan, musik dan efek suara.
+- Rancangan MVC, DAO, hierarki eksepsi, `GameSession`, `GameLoop`, `Renderer`, layar admin, CSV, `TrapFactory`, dan tes JUnit.
 
-Ide game, desain level, dan kode awal (`Level`, `Trap`, `Player`, `GamePanel`, `Audio`, `Database`) adalah karya pemilik proyek.
+Saya menentukan konsep game, aturan main, dan alur fitur, serta menjalankan dan menguji hasilnya sendiri.
+Musik latar: "Carefree" oleh Kevin MacLeod (incompetech.com), lisensi CC BY 4.0.

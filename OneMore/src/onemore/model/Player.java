@@ -4,22 +4,20 @@ import java.awt.Rectangle;
 import java.awt.geom.Rectangle2D;
 import java.util.List;
 
-// Atribusi AI: dibantu Claude (Anthropic) untuk memisahkan logika dari kode gambar: file ini dipecah dari Trap.java asli, draw() dipindah ke view/TrapPainters (syarat 7, syarat khusus game).
-/** Pemain: posisi, kecepatan, arah gravitasi, dan fisika tabrakan. Tidak tahu cara menggambar dirinya. */
-public class Player {
+public class Player extends GameObject {
     public static final int W = 20, H = 28;
-    static final double SPEED = 3.5;
-    static final double GRAVITY = 0.6;
-    static final double JUMP = -11;
-    static final double MAX_FALL = 14;
+    public static final double SPEED = 3.5;
+    public static final double GRAVITY = 0.6;
+    public static final double JUMP = -11;
+    public static final double MAX_FALL = 14;
 
-    double x, y, vx, vy;
-    boolean onGround;
-    int facing = 1;
-    int gravity = 1;          // 1 = normal, -1 = terbalik (jatuh ke atas)
-    boolean invert = false;   // true = tombol kiri/kanan tertukar
+    public double x, y, vx, vy;
+    public boolean onGround;
+    public int facing = 1;
+    public int gravity = 1;          // 1 = normal, -1 = terbalik (jatuh ke atas)
+    public boolean invert = false;   // true = tombol kiri/kanan tertukar
 
-    void reset(double sx, double sy) {
+    public void reset(double sx, double sy) {
         x = sx;
         y = sy;
         vx = 0;
@@ -30,7 +28,7 @@ public class Player {
         invert = false;
     }
 
-    Player copy() {
+    public Player copy() {
         Player p = new Player();
         p.x = x; p.y = y; p.vx = vx; p.vy = vy;
         p.onGround = onGround; p.facing = facing;
@@ -38,11 +36,14 @@ public class Player {
         return p;
     }
 
-    Rectangle2D.Double getRect() {
+    @Override
+    public Rectangle2D getBounds() { return getRect(); }
+
+    public Rectangle2D.Double getRect() {
         return new Rectangle2D.Double(x, y, W, H);
     }
 
-    void update(boolean left, boolean right, boolean jump, List<Rectangle> solids) {
+    public void update(boolean left, boolean right, boolean jump, List<Rectangle> solids) {
         if (invert) { boolean t = left; left = right; right = t; }
 
         vx = 0;
@@ -90,12 +91,4 @@ public class Player {
             }
         }
     }
-
-    public double getX() { return x; }
-    public double getY() { return y; }
-    public double getVy() { return vy; }
-    public int getFacing() { return facing; }
-    public int getGravity() { return gravity; }
-    public boolean isInverted() { return invert; }
-    public boolean isOnGround() { return onGround; }
 }

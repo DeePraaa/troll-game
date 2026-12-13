@@ -1,24 +1,22 @@
 package onemore.model;
 
 import java.awt.Rectangle;
-import java.awt.geom.Rectangle2D;
 
-// Atribusi AI: dibantu Claude (Anthropic) untuk memisahkan logika dari kode gambar: file ini dipecah dari Trap.java asli, draw() dipindah ke view/TrapPainters (syarat 7, syarat khusus game).
 /**
  * Penghancur: turun cepat secara berkala lalu naik lagi. Huruf: C
  * Ada getaran kecil sebelum menghantam, jadi ritmenya bisa dibaca.
  */
 public class Crusher extends Trap {
-    private static final int WAIT = 80, HOLD = 25;
-    private int state = 0, timer;
-    private double offY = 0, vel = 0;
+    public static final int WAIT = 80, HOLD = 25;
+    public int state = 0, timer;
+    public double offY = 0, vel = 0;
 
-    Crusher(int c, int r, int phase) {
+    public Crusher(int c, int r, int phase) {
         super(c, r);
         timer = phase % WAIT;
     }
 
-    void update(Player p) {
+    public void update(Player p) {
         switch (state) {
             case 0:
                 if (++timer >= WAIT) { state = 1; vel = 0; }
@@ -46,10 +44,9 @@ public class Crusher extends Trap {
         }
     }
 
-    boolean isDeadly() { return true; }
-    Rectangle getBounds() { return new Rectangle(x + 2, y + (int) offY, T - 4, T); }
-    public int getState() { return state; }
-    public int getTimer() { return timer; }
-    public double getOffY() { return offY; }
-    public static int waitFrames() { return WAIT; }
+    public boolean isDeadly() { return true; }
+    public Rectangle getBounds() { return new Rectangle(x + 2, y + (int) offY, T - 4, T); }
+
+
 }
+

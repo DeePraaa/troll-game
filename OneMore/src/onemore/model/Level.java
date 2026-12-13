@@ -3,16 +3,9 @@ package onemore.model;
 import java.awt.Rectangle;
 import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
-import onemore.exception.LevelFormatException;
 
-// Atribusi AI: dibantu Claude (Anthropic) untuk merombak Level: tanpa instanceof, validasi peta, kode gambar dipindah ke view (syarat 2, 7).
 /**
- * Satu level: tembok, jebakan, dan aturan satu langkah permainan (1 frame).
- * Kelas ini murni logika (tanpa kode gambar) sehingga bisa diuji JUnit tanpa layar.
- *
  * Peta level ditulis sebagai teks (25 kolom x 15 baris).
  *
  *   #  tembok / lantai            .  kosong               P  posisi awal pemain
@@ -46,11 +39,11 @@ public class Level {
     public static final int TILE = 32, COLS = 25, ROWS = 15;
     public static final int ALIVE = 0, DEAD = 1, WON = 2;
 
-    static final String[] TITLES = {
+    public static final String[] TITLES = {
         "Gampang, Kan?", "Awas Langkahmu", "Boing", "Lihat Teliti", "Terbalik", "Tukang Gergaji", "Naik Terus", "Kiri Itu Kanan", "Tembok Bohong", "One More"
     };
 
-    static final String[][] MAPS = {
+    public static final String[][] MAPS = {
         // ---- Level 1: Gampang, Kan? ----
         {
             "#########################",
@@ -233,39 +226,32 @@ public class Level {
         }
     };
 
-    final List<Rectangle> walls = new ArrayList<>();
-    final List<Trap> traps = new ArrayList<>();
-    int spawnX, spawnY;
-    int activeStage = 0;      // titik simpan tempat level ini dimulai (0 = dari awal)
-    int reachedStage = 0;     // titik simpan tertinggi yang disentuh pemain di level ini
-    final int[] cpCol = new int[10], cpRow = new int[10];
+    public final List<Rectangle> walls;
+    public final List<Trap> traps;
+    public int spawnX, spawnY;
+    public int activeStage = 0;      // titik simpan tempat level ini dimulai (0 = dari awal)
+    public int reachedStage = 0;     // titik simpan tertinggi yang disentuh pemain di level ini
+    public final int[] cpCol = new int[10], cpRow = new int[10];
 
-    /** Membuat level bawaan nomor 'index' (mulai 0), dimulai dari titik simpan 'stage' (0 = awal level). */
-    public static Level create(int index, int stage) throws LevelFormatException {
-        if (index < 0 || index >= MAPS.length) {
-            throw new LevelFormatException("Level nomor " + (index + 1) + " tidak ada.");
-        }
-        return new Level(MAPS[index], index + 1, stage);
-    }
+    public Level(int index) { this(index, 0); }
 
-    /** Membuat level dari peta teks buatan sendiri (dipakai pengujian). */
-    public static Level fromMap(String[] map, int stage) throws LevelFormatException {
-        return new Level(map, 0, stage);
-    }
-
-    private Level(String[] map, int number, int stage) throws LevelFormatException {
-        Arrays.fill(cpCol, -1);
-        parse(map, number);
+    /** Level dimulai dari titik simpan nomor 'stage' (0 = awal level). */
+    public Level(int index, int stage) {
+        walls = new ArrayList<>();
+        traps = new ArrayList<>();
+        java.util.Arrays.fill(cpCol, -1);
+        parse(MAPS[index]);
         activeStage = stage;
         for (Trap t : traps) {
             t.level = this;
-            t.onStageStart(stage);   // tiap jebakan menentukan sendiri apa yang berubah di titik simpan
+            t.onStageLoaded(stage);
         }
     }
 
-    /** Salinan level (tembok dipakai bersama, jebakan disalin). */
+    /** Salinan level (tembok dipakai bersama, jebakan disalin). Dipakai bot penguji. */
     private Level(Level o) {
-        walls.addAll(o.walls);
+        walls = o.walls;
+        traps = new ArrayList<>();
         spawnX = o.spawnX;
         spawnY = o.spawnY;
         activeStage = o.activeStage;
@@ -281,24 +267,10 @@ public class Level {
 
     public Level copy() { return new Level(this); }
 
-    public static int count() { return MAPS.length; }
-
-    public static String title(int index) { return TITLES[index]; }
-
-    public List<Rectangle> getWalls() { return Collections.unmodifiableList(walls); }
-
-    public List<Trap> getTraps() { return Collections.unmodifiableList(traps); }
-
-    public int getSpawnX() { return spawnX; }
-
-    public int getSpawnY() { return spawnY; }
-
-    public int getReachedStage() { return reachedStage; }
-
     /** Apakah pintu yang kabur sudah pernah kabur? (dipakai titik simpan 5-9) */
-    boolean doorTriggered() {
+    public boolean doorTriggered() {
         for (Trap t : traps) {
-            if (t.hasTriggeredDoor()) return true;
+            if (t.isTriggered()) return true;
         }
         return false;
     }
@@ -306,7 +278,7 @@ public class Level {
     /** Taruh pemain di awal level, atau di titik simpan 'stage' dengan gravitasi/kontrol yang tersimpan. */
     public void spawn(Player p, int stage, int gravity, boolean invert) {
         p.reset(spawnX, spawnY);
-        if (stage > 0 && stage < cpCol.length && cpCol[stage] >= 0) {
+        if (stage > 0 && cpCol[stage] >= 0) {
             p.gravity = gravity;
             p.invert = invert;
             p.x = cpCol[stage] * TILE + (TILE - Player.W) / 2.0;
@@ -314,17 +286,9 @@ public class Level {
         }
     }
 
-    private void parse(String[] map, int number) throws LevelFormatException {
-        String name = number > 0 ? "Level " + number : "Peta";
-        if (map == null || map.length != ROWS) {
-            throw new LevelFormatException(name + " rusak: harus tepat " + ROWS + " baris.");
-        }
-        for (int r = 0; r < ROWS; r++) {
-            if (map[r] == null || map[r].length() != COLS) {
-                throw new LevelFormatException(name + " rusak: baris " + (r + 1) + " harus " + COLS + " karakter.");
-            }
-        }
+    public static int count() { return MAPS.length; }
 
+    private void parse(String[] map) {
         // cari titik tujuan pintu kabur ('y') lebih dulu
         int altC = -1, altR = -1;
         for (int r = 0; r < ROWS; r++) {
@@ -332,35 +296,25 @@ public class Level {
             if (c >= 0) { altC = c; altR = r; }
         }
 
-        int spawns = 0;
         for (int r = 0; r < ROWS; r++) {
             for (int c = 0; c < COLS; c++) {
                 char ch = map[r].charAt(c);
-                if (ch == '.' || ch == 'y') continue;
                 if (ch == '#') {
                     walls.add(new Rectangle(c * TILE, r * TILE, TILE, TILE));
                 } else if (ch == 'P') {
-                    spawns++;
                     spawnX = c * TILE + (TILE - Player.W) / 2;
                     spawnY = (r + 1) * TILE - Player.H;
                 } else {
-                    Trap t = TrapFactory.create(ch, c, r, altC, altR);   // huruf tak dikenal -> LevelFormatException
-                    traps.add(t);
-                    int stage = t.checkpointStage();
-                    if (stage > 0) {
-                        cpCol[stage] = c;
-                        cpRow[stage] = r;
+                    Trap t = TrapFactory.create(ch, c, r, altC, altR);
+                    if (t != null) {
+                        traps.add(t);
+                        if (ch >= '1' && ch <= '9') {
+                            cpCol[ch - '0'] = c;
+                            cpRow[ch - '0'] = r;
+                        }
                     }
                 }
             }
-        }
-        if (spawns != 1) {
-            throw new LevelFormatException(name + " rusak: harus ada tepat satu titik awal 'P'.");
-        }
-        boolean hasExit = false;
-        for (Trap t : traps) hasExit |= t.isExit();
-        if (!hasExit) {
-            throw new LevelFormatException(name + " rusak: tidak ada pintu keluar.");
         }
     }
 

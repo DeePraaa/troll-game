@@ -1,0 +1,169 @@
+classDiagram
+direction LR
+
+namespace view {
+  class GamePanel
+  class Renderer
+  class AdminDialog
+  class Audio
+}
+namespace controller {
+  class GameLoop
+  class GameSession {
+    +step(left, right, jump) Event
+    +die() Event
+    +completeLevel() Event
+    +load(index)
+  }
+  class PlayerService {
+    +select(name)
+    +changed()
+    +create(name) PlayerProfile
+    +rename(old, new)
+    +delete(name)
+    +exportCsv(File) int
+    +importCsv(File) ImportResult
+  }
+  class ScoreService {
+    +top(limit) List
+    +filterByName(rows, text) List$
+    +bestPerPlayer(rows) Map$
+  }
+  class CsvService {
+    +write(File, header, rows)$
+    +read(File) List$
+    +toProfiles(rows) ImportResult$
+  }
+  class NameValidator {
+    +validate(raw) String$
+  }
+}
+namespace dao {
+  class PlayerDao {
+    <<interface>>
+    +find(name) Optional
+    +findAll() List
+    +save(PlayerProfile)
+    +rename(old, new)
+    +delete(name)
+  }
+  class ScoreDao {
+    <<interface>>
+    +save(...) int
+    +findTop(limit) List
+    +delete(id)
+  }
+  class MySqlPlayerDao
+  class FilePlayerDao
+  class MySqlScoreDao
+  class DbConnection
+  class DbConfig
+}
+namespace model {
+  class GameObject {
+    <<abstract>>
+    +getBounds()* Rectangle2D
+    +collidesWith(GameObject) boolean
+  }
+  class Player {
+    +x, y, vx, vy
+    +update(left, right, jump, solids)
+  }
+  class Trap {
+    <<abstract>>
+    +isDeadly() boolean
+    +isSolid() boolean
+    +isExit() boolean
+    +update(Player)
+    +onStageLoaded(int)
+  }
+  class Spike
+  class Saw
+  class Crusher
+  class MovingPlatform
+  class RunawayExit
+  class Level {
+    +step(Player, left, right, jump) int
+    +spawn(Player, stage, gravity, invert)
+  }
+  class TrapFactory {
+    +create(symbol, col, row, altCol, altRow) Trap$
+  }
+  class PlayerProfile {
+    -name String
+    -completed int
+    +key() String
+    +applyToGame()
+  }
+  class ScoreEntry {
+    +RANKING Comparator
+    +getDeaths() int
+  }
+  class Exportable {
+    <<interface>>
+    +csvHeader() List
+    +toCsvFields() List
+  }
+  class ModelEvents
+  class Run
+  class Progress
+}
+namespace exception {
+  class OneMoreException
+  class DatabaseException
+  class StorageException
+  class ValidationException
+  class PlayerNotFoundException
+}
+
+GameObject <|-- Player
+GameObject <|-- Trap
+Trap <|-- Spike
+Trap <|-- Saw
+Trap <|-- Crusher
+Trap <|-- MovingPlatform
+Trap <|-- RunawayExit
+Level "1" o-- "*" Trap
+TrapFactory ..> Trap : membuat
+Level ..> TrapFactory
+Level --> Player
+
+Exportable <|.. PlayerProfile
+Exportable <|.. ScoreEntry
+PlayerDao <|.. MySqlPlayerDao
+PlayerDao <|.. FilePlayerDao
+ScoreDao <|.. MySqlScoreDao
+MySqlPlayerDao --> DbConnection
+MySqlScoreDao --> DbConnection
+DbConnection --> DbConfig
+
+PlayerService --> PlayerDao : primary + backup
+PlayerService ..> PlayerProfile
+PlayerService ..> CsvService
+PlayerService ..> NameValidator
+ScoreService --> ScoreDao
+ScoreService ..> ScoreEntry
+CsvService ..> Exportable
+Run ..> ModelEvents
+Progress ..> ModelEvents
+PlayerService ..> ModelEvents : mendengarkan
+PlayerProfile ..> Run
+PlayerProfile ..> Progress
+
+GamePanel --> GameLoop
+GamePanel --> GameSession
+GameSession --> Level
+GameSession --> Player
+GameSession ..> Run
+GameSession ..> Progress
+GamePanel --> Renderer
+GamePanel --> PlayerService
+GamePanel --> ScoreService
+GamePanel ..> AdminDialog
+AdminDialog --> PlayerService
+Renderer ..> Trap
+
+OneMoreException <|-- DatabaseException
+OneMoreException <|-- StorageException
+OneMoreException <|-- ValidationException
+OneMoreException <|-- PlayerNotFoundException

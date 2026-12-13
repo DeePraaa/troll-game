@@ -13,40 +13,19 @@ import java.awt.event.KeyEvent;
 import java.awt.event.KeyListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.Window;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Random;
-import java.util.Set;
 import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
-import onemore.controller.GameEngine;
-import onemore.controller.GameEvent;
 import onemore.controller.GameLoop;
-import onemore.controller.LeaderboardController;
-import onemore.controller.ProfileService;
-import onemore.controller.RunSummary;
-import onemore.dao.MySqlProfileDao;
-import onemore.dao.MySqlScoreDao;
-import onemore.exception.InvalidInputException;
+import onemore.controller.GameSession;
+import onemore.controller.PlayerService;
+import onemore.exception.OneMoreException;
 import onemore.model.Level;
-import onemore.model.ProfileNameValidator;
+import onemore.model.Player;
 import onemore.model.Progress;
-import onemore.model.RunRecord;
+import onemore.model.Run;
 import onemore.model.ScoreEntry;
-import onemore.util.Audio;
-import onemore.util.CsvExporter;
 
-// Atribusi AI: dibantu Claude (Anthropic) untuk menyambungkan GamePanel ke engine/controller, loop thread terpisah, sinkronisasi, menu PROFIL dan papan skor (syarat 6, 7).
-/**
- * Tampilan permainan (view): menggambar layar dan meneruskan masukan pemain.
- *
- * <p>Aturan permainan ada di {@link GameEngine}; panel ini hanya membaca keadaannya lalu menggambar.
- * Loop game berjalan di thread {@code game-loop} ({@link GameLoop}), sedangkan tombol dan mouse
- * datang dari thread Swing. Keduanya berbagi satu kunci (monitor panel ini) lewat method
- * {@code synchronized}, sehingga keadaan tidak pernah dibaca setengah jadi.</p>
- */
 public class GamePanel extends JPanel implements KeyListener {
     static final int W = Level.COLS * Level.TILE;
     static final int H = Level.ROWS * Level.TILE;
@@ -62,8 +41,8 @@ public class GamePanel extends JPanel implements KeyListener {
     private static final Color LOCKED = new Color(170, 178, 200);
     private static final Color LOCKED_TEXT = new Color(120, 128, 155);
 
-    private static final String[] MENU_ITEMS = {"MULAI", "PROFIL", "PENGATURAN", "PERINGKAT"};
-    private static final String[] PAUSE_ITEMS = {"LANJUT", "PENGATURAN", "KE MENU"};
+    private static final String[] MENU_ITEMS = {"MULAI", "PENGATURAN", "PERINGKAT"};
+    private static final String[] PAUSE_ITEMS = {"LANJUT", "SIMPAN", "PENGATURAN", "KE MENU"};
     private static final int TILES_PER_ROW = 5;
 
     private static final String[] TAUNTS = {
@@ -72,11 +51,8 @@ public class GamePanel extends JPanel implements KeyListener {
         "Jangan percaya apa pun.", "Lagi!", "Yang itu salahmu."
     };
 
-    private static final int FPS = RunRecord.FPS;
-    private final GameEngine engine;
-    private final GameLoop loop;
-    private final ProfileService profiles = new ProfileService(new MySqlProfileDao());
-    private final LeaderboardController board = new LeaderboardController(new MySqlScoreDao(), profiles);
+    private final GameSession session = new GameSession();
+    private final GameLoop loop = new GameLoop(this::tick);   // thread terpisah, 60 tick/detik
     private final Random rng = new Random();
 
     // ---- layar dan menu
@@ -85,6 +61,9 @@ public class GamePanel extends JPanel implements KeyListener {
     private int tick = 0;             // penghitung frame untuk animasi menu
     private String hint = "";         // pesan kecil di layar pilih level
     private int hintTimer = 0;
+    private volatile String saveMsg = "";
+    private volatile int saveMsgTimer = 0;
+    private volatile int saveToken = 0;
     private String notice = "";       // pesan di menu (misal setelah reset)
     private int noticeTimer = 0;
     private boolean settingsFromPause = false;   // settings dibuka dari menu pause?
@@ -95,12 +74,22 @@ public class GamePanel extends JPanel implements KeyListener {
     private int tauntTimer = 0;
     private String taunt = "";
     private int cpMsgTimer = 0;
+    private boolean left, right, jump;
 
-    // ---- profil aktif (nama pemain untuk papan skor)
+    // ---- run penuh (level 1 sampai 10) untuk leaderboard
+    // ---- memuat data pemain setelah nama diisi
+    private boolean loadingPlayer = false;
+    private volatile boolean playerReady = false;
+    private volatile int loadToken = 0;
+
     private String nameBuf = "";
-    private String nameError = "";
-    private int nameErrorTimer = 0;
+    private static final int NAME_MAX = 16;
 
+    // ---- leaderboard (dimuat di thread lain supaya game tidak macet)
+    private volatile List<ScoreEntry> lbRows = null;
+    private volatile String lbStatus = "";
+    private volatile int lbMyId = -1;
+    private volatile int lbToken = 0;
     private int hoverX = -1, hoverY = -1;
 
     // ---- settings: tab CONTROLS / SOUND
@@ -116,53 +105,40 @@ public class GamePanel extends JPanel implements KeyListener {
         addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
-                if (e.getButton() == MouseEvent.BUTTON1) click(e.getX(), e.getY());
+                if (e.getButton() != MouseEvent.BUTTON1) return;
+                synchronized (GamePanel.this) { click(e.getX(), e.getY()); }
             }
 
             @Override
             public void mouseReleased(MouseEvent e) {
-                releaseMouse();
+                synchronized (GamePanel.this) {
+                    if (dragSlider == 1) Audio.jump();      // contoh bunyi efek setelah slider dilepas
+                    dragSlider = -1;
+                }
             }
         });
         addMouseMotionListener(new MouseAdapter() {
             @Override
             public void mouseMoved(MouseEvent e) {
-                hover(e.getX(), e.getY());
+                synchronized (GamePanel.this) { hover(e.getX(), e.getY()); }
             }
 
             @Override
             public void mouseDragged(MouseEvent e) {
-                if (dragSlider >= 0) setSlider(dragSlider, e.getX());
+                synchronized (GamePanel.this) { if (dragSlider >= 0) setSlider(dragSlider, e.getX()); }
             }
         });
-        engine = new GameEngine(Progress.atDefaultLocation(), RunRecord.atDefaultLocation());
-        engine.loadSaved();
-        engine.startLevel(0);
-        String saveNotice = engine.takeNotice();
-        if (!saveNotice.isEmpty()) {
-            notice = saveNotice;
-            noticeTimer = 300;
-        }
-        loop = new GameLoop(this::updateFrame, () -> repaint(), FPS);
+        loadLevel(0);
     }
 
-    private synchronized void releaseMouse() {
-        if (dragSlider == 1) Audio.jump();      // contoh bunyi efek setelah slider dilepas
-        dragSlider = -1;
-    }
-
-    /** Mulai musik dan loop game (thread terpisah). */
     public void start() {
         Audio.startMusic();
         loop.start();
     }
 
-    /** Hentikan loop game dengan aman lalu simpan progres. Dipanggil saat jendela ditutup. */
-    public void shutdown() {
+    /** Hentikan game loop dengan aman (dipanggil saat jendela ditutup). */
+    public void stop() {
         loop.stop();
-        synchronized (this) {
-            engine.persistAll();
-        }
     }
 
     // =====================================================================
@@ -170,22 +146,19 @@ public class GamePanel extends JPanel implements KeyListener {
     // =====================================================================
 
     private void go(Screen s, int newSel) {
-        if (screen == Screen.PLAYING && s != Screen.PLAYING) engine.persistAll();
+        if (screen == Screen.PLAYING && s != Screen.PLAYING) Run.flush();
         screen = s;
         sel = newSel;
         if (s == Screen.SETTINGS && newSel == 0) { settingsTab = 0; soundSel = 0; }
         hint = "";
         hintTimer = 0;
-        engine.clearInput();
-        SwingUtilities.invokeLater(() -> setCursor(Cursor.getDefaultCursor()));
+        left = right = jump = false;
+        setCursor(Cursor.getDefaultCursor());
     }
 
     private void startLevel(int index) {
-        if (!engine.startLevel(index)) {
-            hint = engine.takeNotice();
-            hintTimer = 220;
-            return;
-        }
+        loadLevel(index);
+        session.clearWon();
         banner = 110;
         tauntTimer = 0;
         go(Screen.PLAYING, 0);
@@ -198,26 +171,24 @@ public class GamePanel extends JPanel implements KeyListener {
                 if (sel == 0) {
                     go(Screen.NAME, 0);              // tanya nama dulu, baru pilih level
                 } else if (sel == 1) {
-                    SwingUtilities.invokeLater(this::openProfiles);   // dialog CRUD profil (modal)
-                } else if (sel == 2) {
                     settingsFromPause = false;
                     go(Screen.SETTINGS, 0);
                 } else {
                     go(Screen.LEADERBOARD, 0);
-                    board.load(() -> repaint());
+                    openBoard(null);
                 }
                 break;
             case NAME:
-                if (sel == 1) go(Screen.MENU, 0);
+                if (sel == 1) { cancelNameLoad(); go(Screen.MENU, 0); }
                 else submitName();
                 break;
             case SELECT:
                 if (sel >= Level.count()) {
                     go(Screen.MENU, 0);
-                } else if (engine.getProgress().isUnlocked(sel)) {
+                } else if (Progress.isUnlocked(sel)) {
                     startLevel(sel);
                 } else {
-                    hint = "Terkunci! Selesaikan level " + (engine.getProgress().completed() + 1) + " dulu.";
+                    hint = "Terkunci! Selesaikan level " + (Progress.completed() + 1) + " dulu.";
                     hintTimer = 150;
                 }
                 break;
@@ -226,15 +197,17 @@ public class GamePanel extends JPanel implements KeyListener {
                 else leaveSettings();
                 break;
             case LEADERBOARD:
-                go(Screen.MENU, 3);
+                go(Screen.MENU, 2);
                 break;
             case PLAYING:
-                if (!engine.isWon()) go(Screen.PAUSE, 0);
+                if (!session.isWon()) go(Screen.PAUSE, 0);
                 break;
             case PAUSE:
                 if (sel == 0) {
                     go(Screen.PLAYING, 0);
                 } else if (sel == 1) {
+                    saveNow();
+                } else if (sel == 2) {
                     settingsFromPause = true;
                     go(Screen.SETTINGS, 0);
                 } else {
@@ -243,7 +216,8 @@ public class GamePanel extends JPanel implements KeyListener {
                 break;
             case CONFIRM:
                 if (sel == 0) {
-                    engine.resetProgress();
+                    Progress.reset();
+                    Run.reset();
                     notice = "Progres direset. Level 2-" + Level.count() + " terkunci lagi.";
                     noticeTimer = 220;
                     go(Screen.MENU, 0);
@@ -256,59 +230,89 @@ public class GamePanel extends JPanel implements KeyListener {
         }
     }
 
+    /** Simpan manual: tulis file lokal + kirim ke MySQL di thread lain (UI tidak macet). */
+    private void saveNow() {
+        saveMsg = "Menyimpan...";
+        saveMsgTimer = 240;
+        final int tok = ++saveToken;
+        Thread t = new Thread(() -> {
+            PlayerService.get().flushSync();
+            if (tok == saveToken) { saveMsg = "Tersimpan: " + PlayerService.get().displayName(); saveMsgTimer = 180; }
+        }, "save-now");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private void leaveSettings() {
-        if (settingsFromPause) go(Screen.PAUSE, 1);
-        else go(Screen.MENU, 2);
+        if (settingsFromPause) go(Screen.PAUSE, 2);
+        else go(Screen.MENU, 1);
     }
 
     // =====================================================================
-    //  PROFIL DAN PAPAN SKOR
+    //  LEADERBOARD (database)
     // =====================================================================
 
-    /** Dialog Swing untuk tambah / ubah / hapus profil. Dipanggil di thread Swing, di luar kunci game. */
-    private void openProfiles() {
-        Window owner = SwingUtilities.getWindowAncestor(this);
-        ProfileDialog dialog = new ProfileDialog(owner, profiles, nameBuf);
-        dialog.setVisible(true);                 // modal: berhenti di sini sampai dialog ditutup
-        String chosen = dialog.getChosenName();
-        synchronized (this) {
-            if (chosen != null) {
-                nameBuf = chosen;
-                notice = "Profil aktif: " + chosen;
-                noticeTimer = 220;
+    /** Muat top 10; kalau saveName tidak null, simpan dulu run yang baru selesai. */
+    private void openBoard(final String saveName) {
+        final int token = ++lbToken;
+        lbRows = null;
+        lbMyId = -1;
+        lbStatus = saveName != null ? "Menyimpan skor..." : "Memuat...";
+        final int d = session.finishDeaths(), ms = session.finishMs();
+        final int[] per = session.finishPerLevel();
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                int myId = -1;
+                String err = "";
+                if (saveName != null) {
+                    try {
+                        myId = PlayerService.scores().saveRun(saveName, d, ms, per);
+                    } catch (OneMoreException e) {
+                        err = "Tidak tersimpan: " + e.getMessage();
+                    }
+                }
+                List<ScoreEntry> rows = null;
+                String status = err;
+                try {
+                    rows = PlayerService.scores().top(10);
+                    if (rows.isEmpty() && err.isEmpty()) status = "Belum ada skor. Jadilah yang pertama!";
+                } catch (OneMoreException e) {
+                    if (err.isEmpty()) status = e.getMessage();
+                }
+                if (token == lbToken) {      // abaikan hasil kalau layar sudah dibuka ulang
+                    lbMyId = myId;
+                    lbRows = rows;
+                    lbStatus = status;
+                }
             }
-        }
-        requestFocusInWindow();
+        }, "db-leaderboard");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void submitName() {
-        try {
-            nameBuf = ProfileNameValidator.validate(nameBuf);
-        } catch (InvalidInputException e) {
-            nameError = e.getMessage();
-            nameErrorTimer = 200;
-            return;                              // tetap di layar nama, aplikasi tidak berhenti
-        }
-        go(Screen.SELECT, Math.min(engine.getProgress().completed(), Level.count() - 1));
+        if (loadingPlayer) return;
+        nameBuf = nameBuf.trim();          // kosong dibiarkan kosong; dipakai sebagai "Pemain"
+        final String n = nameBuf.isEmpty() ? "Pemain" : nameBuf;
+        final int token = ++loadToken;
+        loadingPlayer = true;
+        playerReady = false;
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                PlayerService.get().select(n);            // muat progres pemain ini (database / file)
+                if (token == loadToken) playerReady = true;
+            }
+        }, "player-load");
+        t.setDaemon(true);
+        t.start();
     }
 
-    private void boardKey(int k) {
-        switch (k) {
-            case KeyEvent.VK_S:
-                board.cycleSort();
-                break;
-            case KeyEvent.VK_F:
-                board.setOnlyPlayer(board.getOnlyPlayer().isEmpty() ? nameBuf : "");
-                break;
-            case KeyEvent.VK_E:
-                Path out = Paths.get(System.getProperty("user.home"), "onemore-skor.csv");
-                board.exportVisible(out, () -> repaint());
-                break;
-            case KeyEvent.VK_ESCAPE: case KeyEvent.VK_ENTER: case KeyEvent.VK_SPACE:
-                go(Screen.MENU, 3);
-                break;
-            default: break;
-        }
+    private void cancelNameLoad() {
+        loadToken++;
+        loadingPlayer = false;
+        playerReady = false;
     }
 
     // =====================================================================
@@ -316,7 +320,7 @@ public class GamePanel extends JPanel implements KeyListener {
     // =====================================================================
 
     private Rectangle menuButton(int i) {
-        return new Rectangle((W - 260) / 2, 150 + i * 54, 260, 46);
+        return new Rectangle((W - 260) / 2, 170 + i * 60, 260, 46);
     }
 
     private Rectangle tileRect(int i) {
@@ -387,7 +391,7 @@ public class GamePanel extends JPanel implements KeyListener {
         return false;
     }
 
-    private synchronized void setSlider(int i, int mx) {
+    private void setSlider(int i, int mx) {
         int v = (int) Math.round((mx - SL_X) * 100.0 / SL_W);
         v = Math.max(0, Math.min(100, v));
         if (i == 0) Audio.setMusicVolume(v);
@@ -443,23 +447,46 @@ public class GamePanel extends JPanel implements KeyListener {
                 }
                 return -1;
             case PLAYING:
-                return (!engine.isWon() && pauseButton().contains(mx, my)) ? 0 : -1;
+                return (!session.isWon() && pauseButton().contains(mx, my)) ? 0 : -1;
             default:
                 return -1;
         }
     }
 
-    private synchronized void hover(int mx, int my) {
+    private void hover(int mx, int my) {
         hoverX = mx;
         hoverY = my;
         int idx = hitTest(mx, my);
         if (idx >= 0) sel = idx;
-        boolean over = idx >= 0 || (screen == Screen.SETTINGS && overSettingsWidget(mx, my));
+        boolean over = idx >= 0 || (screen == Screen.SETTINGS && overSettingsWidget(mx, my))
+                || (screen == Screen.MENU && adminIcon().contains(mx, my));
         setCursor(over ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
     }
 
-    private synchronized void click(int mx, int my) {
+    /** Ikon orang kecil di pojok kanan atas menu: membuka layar admin (kelola pemain). */
+    private Rectangle adminIcon() {
+        return new Rectangle(W - 46, 10, 34, 34);
+    }
+
+    private void openAdmin() {
+        if (java.awt.GraphicsEnvironment.isHeadless()) return;
+        // dibuka setelah handler ini selesai, supaya kunci game tidak ditahan dialog
+        javax.swing.SwingUtilities.invokeLater(() -> AdminDialog.showFor(this));
+    }
+
+    private void paintAdminIcon(Graphics2D g) {
+        Rectangle r = adminIcon();
+        boolean over = r.contains(hoverX, hoverY);
+        g.setColor(over ? new Color(200, 208, 228) : new Color(222, 227, 240));
+        g.fillOval(r.x, r.y, r.width, r.height);
+        g.setColor(over ? NAVY : new Color(120, 130, 160));
+        g.fillOval(r.x + 12, r.y + 6, 10, 10);                      // kepala
+        g.fillArc(r.x + 7, r.y + 17, 20, 20, 0, 180);                // bahu
+    }
+
+    private void click(int mx, int my) {
         requestFocusInWindow();
+        if (screen == Screen.MENU && adminIcon().contains(mx, my)) { openAdmin(); return; }
         if (screen == Screen.SETTINGS && settingsPointer(mx, my)) return;
         int idx = hitTest(mx, my);
         if (idx >= 0) {
@@ -472,56 +499,75 @@ public class GamePanel extends JPanel implements KeyListener {
     //  GAME
     // =====================================================================
 
-    /** Satu langkah permainan; dipanggil loop game (thread game-loop) 60 kali per detik. */
-    private synchronized void updateFrame() {
+    /** Mulai level dari awal (titik simpan dihapus). */
+    private void loadLevel(int index) {
+        cpMsgTimer = 0;
+        session.load(index);
+    }
+
+    private void respawn() {
+        session.respawn();
+    }
+
+    private void die() {
+        handle(session.die());
+    }
+
+    private void nextLevel() {
+        handle(session.completeLevel());
+    }
+
+    /** Terjemahkan kejadian dari GameSession menjadi tampilan dan suara. */
+    private void handle(GameSession.Event ev) {
+        switch (ev) {
+            case DIED:
+                Audio.death();
+                flash = 12;
+                taunt = TAUNTS[rng.nextInt(TAUNTS.length)];
+                tauntTimer = 90;
+                break;
+            case CHECKPOINT:
+                cpMsgTimer = 80;
+                break;
+            case NEXT_LEVEL:
+                cpMsgTimer = 0;
+                banner = 110;
+                tauntTimer = 0;
+                break;
+            case RUN_FINISHED:
+                go(Screen.LEADERBOARD, 0);       // skor otomatis disimpan atas nama pemain
+                openBoard(PlayerService.get().displayName());
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** Satu langkah game (dipanggil thread game loop). Satu kunci dengan input dan gambar. */
+    public synchronized void tick() {
         tick++;
         if (hintTimer > 0) hintTimer--;
         if (noticeTimer > 0) noticeTimer--;
-        if (nameErrorTimer > 0) nameErrorTimer--;
-        if (screen != Screen.PLAYING) return;
-
-        Set<GameEvent> events = engine.tick();
-        for (GameEvent ev : events) {
-            switch (ev) {
-                case JUMPED:
-                    Audio.jump();
-                    break;
-                case DIED:
-                    Audio.death();
-                    flash = 12;
-                    taunt = TAUNTS[rng.nextInt(TAUNTS.length)];
-                    tauntTimer = 90;
-                    break;
-                case CHECKPOINT:
-                    cpMsgTimer = 80;
-                    break;
-                case LEVEL_COMPLETE:
-                    banner = 110;
-                    tauntTimer = 0;
-                    break;
-                case RUN_COMPLETE:
-                    finishRun(engine.takeFinishedRun());
-                    break;
-                default:
-                    break;           // GAME_WON: layar "KAMU TAMAT" digambar dari engine.isWon()
-            }
+        if (saveMsgTimer > 0) saveMsgTimer--;
+        if (loadingPlayer && playerReady) {
+            loadingPlayer = false;
+            playerReady = false;
+            if (screen == Screen.NAME) go(Screen.SELECT, Math.min(Progress.completed(), Level.count() - 1));
         }
-        String saveNotice = engine.takeNotice();
-        if (!saveNotice.isEmpty()) {
-            notice = saveNotice;
-            noticeTimer = 300;
+        if (screen == Screen.PLAYING) {
+            if (!session.isWon()) update();
+            if (flash > 0) flash--;
+            if (banner > 0) banner--;
+            if (tauntTimer > 0) tauntTimer--;
+            if (cpMsgTimer > 0) cpMsgTimer--;
         }
-        if (flash > 0) flash--;
-        if (banner > 0) banner--;
-        if (tauntTimer > 0) tauntTimer--;
-        if (cpMsgTimer > 0) cpMsgTimer--;
+        repaint();
     }
 
-    /** Seluruh level tamat: tampilkan papan skor dan simpan skor atas nama profil aktif. */
-    private void finishRun(RunSummary summary) {
-        go(Screen.LEADERBOARD, 0);
-        String name = nameBuf.isEmpty() ? "Pemain" : nameBuf;
-        board.saveAndLoad(name, summary, () -> repaint());
+    private void update() {
+        GameSession.Event ev = session.step(left, right, jump);
+        if (session.jumped()) Audio.jump();
+        handle(ev);
     }
 
     // =====================================================================
@@ -569,21 +615,23 @@ public class GamePanel extends JPanel implements KeyListener {
             drawButton(g, menuButton(i), MENU_ITEMS[i], screen == Screen.MENU && sel == i, false);
         }
 
+        paintAdminIcon(g);
+
         if (noticeTimer > 0) {
             g.setFont(new Font("SansSerif", Font.BOLD, 14));
             g.setColor(new Color(30, 130, 60));
-            drawCentered(g, notice, 400);
+            drawCentered(g, notice, 372);
         }
     }
 
     /** Tanah, duri, dan karakter yang lompat-lompat di menu. */
     private void paintDecor(Graphics2D g) {
         for (int x = 0; x < W; x += Level.TILE) {
-            TrapPainters.drawWallTile(g, x, H - 64);
-            TrapPainters.drawWallTile(g, x, H - 32);
+            Renderer.drawWallTile(g, x, H - 64);
+            Renderer.drawWallTile(g, x, H - 32);
         }
         int[] spikes = {224, 512};
-        for (int sx : spikes) TrapPainters.drawSpike(g, sx, H - 64 - Level.TILE, 1.0, false);
+        for (int sx : spikes) Renderer.drawSpike(g, sx, H - 64 - Level.TILE, 1.0, false);
 
         double px = (tick * 2.4) % (W + 100) - 50;
         double yoff = 0;
@@ -591,7 +639,10 @@ public class GamePanel extends JPanel implements KeyListener {
             double d = px - (sx - 46);
             if (d >= 0 && d <= 92) yoff = -50 * Math.sin(Math.PI * d / 92);
         }
-        TrapPainters.paintCharacter(g, px, H - 64 - onemore.model.Player.H + yoff, 1, 1);
+        Player dp = new Player();
+        dp.x = px;
+        dp.y = H - 64 - Player.H + yoff;
+        Renderer.drawPlayer(g, dp);
     }
 
     private void paintSelect(Graphics2D g) {
@@ -614,8 +665,8 @@ public class GamePanel extends JPanel implements KeyListener {
 
     private void drawTile(Graphics2D g, int i) {
         Rectangle r = tileRect(i);
-        boolean unlocked = engine.getProgress().isUnlocked(i);
-        boolean done = engine.getProgress().isCompleted(i);
+        boolean unlocked = Progress.isUnlocked(i);
+        boolean done = Progress.isCompleted(i);
         boolean selected = sel == i;
 
         Color fill = unlocked ? (selected ? NAVY_LIGHT : NAVY) : (selected ? new Color(185, 192, 212) : LOCKED);
@@ -634,7 +685,7 @@ public class GamePanel extends JPanel implements KeyListener {
 
         g.setFont(new Font("SansSerif", Font.PLAIN, 11));
         g.setColor(unlocked ? new Color(205, 212, 232) : new Color(135, 142, 167));
-        drawCenteredIn(g, unlocked ? Level.title(i) : "Terkunci", r, r.y + r.height - 14);
+        drawCenteredIn(g, unlocked ? Level.TITLES[i] : "Terkunci", r, r.y + r.height - 14);
 
         if (!unlocked) drawLock(g, r.x + r.width - 28, r.y + 9);
         else if (done) drawCheck(g, r.x + r.width - 28, r.y + 12);
@@ -785,7 +836,8 @@ public class GamePanel extends JPanel implements KeyListener {
     }
 
     private static String fmtTime(int ms) {
-        return CsvExporter.formatTime(ms);
+        int sec = ms / 1000;
+        return (sec / 60) + ":" + (sec % 60 < 10 ? "0" : "") + (sec % 60);
     }
 
     private Rectangle nameButton() {
@@ -811,17 +863,13 @@ public class GamePanel extends JPanel implements KeyListener {
         String shown = nameBuf + (((tick / 30) % 2 == 0) ? "|" : "");
         g.drawString(shown, bx + 14, by + 31);
 
-        g.setFont(new Font("SansSerif", Font.PLAIN, 12));
-        if (nameErrorTimer > 0) {
-            g.setColor(new Color(190, 50, 50));
-            drawCentered(g, nameError, by + 72);
-        } else {
-            g.setColor(new Color(100, 106, 132));
-            drawCentered(g, "Huruf, angka, spasi, _ dan -  (maksimal " + ProfileNameValidator.MAX_LENGTH + " karakter)", by + 72);
-        }
-
         drawButton(g, nameButton(), "LANJUT", sel != 1, false);
         drawButton(g, backButton(), "KEMBALI", sel == 1, false);
+        if (loadingPlayer) {
+            g.setFont(new Font("SansSerif", Font.BOLD, 14));
+            g.setColor(new Color(100, 106, 132));
+            drawCentered(g, "Memuat data pemain...", 350);
+        }
     }
 
     private void paintBoard(Graphics2D g) {
@@ -831,14 +879,8 @@ public class GamePanel extends JPanel implements KeyListener {
         g.setColor(NAVY);
         drawCentered(g, "PERINGKAT", 62);
 
-        List<ScoreEntry> rows = board.getVisibleRows();
-        String status = board.getStatus();
-
-        g.setFont(new Font("SansSerif", Font.PLAIN, 12));
-        g.setColor(new Color(100, 106, 132));
-        String filter = board.getOnlyPlayer().isEmpty() ? "semua pemain" : board.getOnlyPlayer();
-        drawCentered(g, "[S] urut: " + board.getSortMode().label() + "    [F] tampil: " + filter
-                + "    [E] ekspor CSV", 92);
+        List<ScoreEntry> rows = lbRows;
+        String status = lbStatus;
         int bx = 30, by = 118, bw = W - 60, bh = 280;
         g.setColor(new Color(245, 248, 252));
         g.fillRoundRect(bx, by, bw, bh, 20, 20);
@@ -862,7 +904,7 @@ public class GamePanel extends JPanel implements KeyListener {
             for (int i = 0; i < rows.size(); i++) {
                 ScoreEntry e = rows.get(i);
                 int ry = by + 46 + i * 23;
-                if (e.getId() == board.getMyId()) {
+                if (e.getId() == lbMyId) {
                     g.setColor(new Color(215, 240, 222));
                     g.fillRoundRect(bx + 8, ry - 16, bw - 16, 22, 8, 8);
                 }
@@ -870,10 +912,10 @@ public class GamePanel extends JPanel implements KeyListener {
                 g.setColor(i == 0 ? new Color(190, 140, 20) : INK);
                 g.drawString(String.valueOf(i + 1), xRank, ry);
                 g.setColor(INK);
-                g.drawString(shorten(g, e.getPlayerName(), xL0 - xName - 14), xName, ry);
+                g.drawString(shorten(g, e.getName(), xL0 - xName - 14), xName, ry);
                 g.setFont(new Font("SansSerif", Font.PLAIN, 13));
                 for (int k = 0; k < n; k++) {
-                    int d = e.getLevelDeaths(k + 1);
+                    int d = e.getPerLevel()[k];
                     g.setColor(d == 0 ? new Color(150, 156, 180) : INK);
                     drawRight(g, String.valueOf(d), xL0 + k * colW + 22, ry);
                 }
@@ -917,24 +959,29 @@ public class GamePanel extends JPanel implements KeyListener {
         for (int i = 0; i < PAUSE_ITEMS.length; i++) {
             drawButton(g, pauseItem(i), PAUSE_ITEMS[i], sel == i, false);
         }
+        if (saveMsgTimer > 0) {
+            g.setFont(new Font("SansSerif", Font.BOLD, 16));
+            g.setColor(new Color(150, 255, 170));
+            drawCentered(g, saveMsg, 140);
+        }
     }
 
     private void paintGame(Graphics2D g) {
         g.setColor(BG);
         g.fillRect(0, 0, W, H);
 
-        TrapPainters.paintLevel(g, engine.getLevel());
-        TrapPainters.paintPlayer(g, engine.getPlayer());
+        Renderer.drawLevel(g, session.level());
+        Renderer.drawPlayer(g, session.player());
 
         // HUD di baris atap (tembok gelap, jadi teks putih)
         g.setFont(new Font("SansSerif", Font.BOLD, 14));
         g.setColor(Color.WHITE);
-        g.drawString("LEVEL " + (engine.getLevelIndex() + 1) + "/" + Level.count()
-                + "  -  " + Level.title(engine.getLevelIndex()), 14, 21);
-        String deathText = "Mati: " + engine.getRun().totalDeaths();
+        g.drawString("LEVEL " + (session.levelIndex() + 1) + "/" + Level.count()
+                + "  -  " + Level.TITLES[session.levelIndex()], 14, 21);
+        String deathText = "Mati: " + Run.totalDeaths();
         g.drawString(deathText, W - 14 - g.getFontMetrics().stringWidth(deathText), 21);
 
-        if (!engine.isWon()) {
+        if (!session.isWon()) {
             Rectangle pb = pauseButton();
             boolean on = screen == Screen.PLAYING && sel == 0 && pb.contains(hoverX, hoverY);
             g.setColor(on ? new Color(120, 128, 165) : new Color(85, 92, 125));
@@ -946,10 +993,9 @@ public class GamePanel extends JPanel implements KeyListener {
             g.drawString("JEDA", pb.x + 26, pb.y + 16);
         }
 
-        if (engine.getPlayer().isInverted() || engine.getPlayer().getGravity() < 0) {
+        if (session.player().invert || session.player().gravity < 0) {
             g.setFont(new Font("SansSerif", Font.BOLD, 13));
-            String s = (engine.getPlayer().isInverted() ? "KONTROL TERBALIK  " : "")
-                    + (engine.getPlayer().getGravity() < 0 ? "GRAVITASI TERBALIK" : "");
+            String s = (session.player().invert ? "KONTROL TERBALIK  " : "") + (session.player().gravity < 0 ? "GRAVITASI TERBALIK" : "");
             g.setColor(new Color(150, 60, 20));
             g.drawString(s.trim(), 14, 52);
         }
@@ -969,7 +1015,7 @@ public class GamePanel extends JPanel implements KeyListener {
         if (screen != Screen.PAUSE && banner > 0) {
             g.setFont(new Font("SansSerif", Font.BOLD, 34));
             g.setColor(new Color(30, 30, 50, Math.min(255, banner * 6)));
-            drawCentered(g, (engine.getLevelIndex() + 1) + ". " + Level.title(engine.getLevelIndex()), 90);
+            drawCentered(g, (session.levelIndex() + 1) + ". " + Level.TITLES[session.levelIndex()], 90);
         }
 
         if (flash > 0) {
@@ -977,20 +1023,14 @@ public class GamePanel extends JPanel implements KeyListener {
             g.fillRect(0, 0, W, H);
         }
 
-        if (noticeTimer > 0 && !notice.isEmpty()) {
-            g.setFont(new Font("SansSerif", Font.BOLD, 12));
-            g.setColor(new Color(150, 60, 20));
-            drawCentered(g, notice, H - 10);
-        }
-
-        if (engine.isWon()) {
+        if (session.isWon()) {
             g.setColor(new Color(0, 0, 0, 170));
             g.fillRect(0, 0, W, H);
             g.setColor(Color.WHITE);
             g.setFont(new Font("SansSerif", Font.BOLD, 40));
             drawCentered(g, "KAMU TAMAT!", H / 2 - 20);
             g.setFont(new Font("SansSerif", Font.PLAIN, 20));
-            drawCentered(g, "Total mati: " + engine.getRun().totalDeaths(), H / 2 + 20);
+            drawCentered(g, "Total mati: " + Run.totalDeaths(), H / 2 + 20);
             drawCentered(g, "Tekan ENTER untuk kembali ke menu", H / 2 + 55);
         }
     }
@@ -1038,7 +1078,9 @@ public class GamePanel extends JPanel implements KeyListener {
             case MENU: menuKey(k); break;
             case SELECT: selectKey(k); break;
             case SETTINGS: settingsKey(k); break;
-            case LEADERBOARD: boardKey(k); break;
+            case LEADERBOARD:
+                if (k == KeyEvent.VK_ESCAPE || k == KeyEvent.VK_ENTER || k == KeyEvent.VK_SPACE) go(Screen.MENU, 2);
+                break;
             case NAME: nameKey(k); break;
             case CONFIRM: confirmKey(k); break;
             default: break;
@@ -1047,17 +1089,17 @@ public class GamePanel extends JPanel implements KeyListener {
 
     private void gameKey(int k) {
         switch (k) {
-            case KeyEvent.VK_LEFT: case KeyEvent.VK_A: engine.setLeft(true); break;
-            case KeyEvent.VK_RIGHT: case KeyEvent.VK_D: engine.setRight(true); break;
-            case KeyEvent.VK_UP: case KeyEvent.VK_W: case KeyEvent.VK_SPACE: engine.setJump(true); break;
-            case KeyEvent.VK_R: if (!engine.isWon()) engine.respawnAtCheckpoint(); break;                    // dari titik simpan
-            case KeyEvent.VK_T: if (!engine.isWon()) engine.startLevel(engine.getLevelIndex()); break;      // dari awal level
+            case KeyEvent.VK_LEFT: case KeyEvent.VK_A: left = true; break;
+            case KeyEvent.VK_RIGHT: case KeyEvent.VK_D: right = true; break;
+            case KeyEvent.VK_UP: case KeyEvent.VK_W: case KeyEvent.VK_SPACE: jump = true; break;
+            case KeyEvent.VK_R: if (!session.isWon()) respawn(); break;      // dari titik simpan
+            case KeyEvent.VK_T: if (!session.isWon()) loadLevel(session.levelIndex()); break;    // dari awal level
             case KeyEvent.VK_ESCAPE: case KeyEvent.VK_P:
-                if (engine.isWon()) { engine.clearWon(); go(Screen.MENU, 0); }
+                if (session.isWon()) { session.clearWon(); go(Screen.MENU, 0); }
                 else go(Screen.PAUSE, 0);
                 break;
             case KeyEvent.VK_ENTER:
-                if (engine.isWon()) { engine.clearWon(); go(Screen.MENU, 0); }
+                if (session.isWon()) { session.clearWon(); go(Screen.MENU, 0); }
                 break;
             default: break;
         }
@@ -1090,7 +1132,7 @@ public class GamePanel extends JPanel implements KeyListener {
     private void nameKey(int k) {
         switch (k) {
             case KeyEvent.VK_ENTER: submitName(); break;
-            case KeyEvent.VK_ESCAPE: go(Screen.MENU, 0); break;
+            case KeyEvent.VK_ESCAPE: cancelNameLoad(); go(Screen.MENU, 0); break;
             case KeyEvent.VK_BACK_SPACE:
                 if (!nameBuf.isEmpty()) nameBuf = nameBuf.substring(0, nameBuf.length() - 1);
                 break;
@@ -1155,17 +1197,17 @@ public class GamePanel extends JPanel implements KeyListener {
     @Override
     public synchronized void keyReleased(KeyEvent e) {
         switch (e.getKeyCode()) {
-            case KeyEvent.VK_LEFT: case KeyEvent.VK_A: engine.setLeft(false); break;
-            case KeyEvent.VK_RIGHT: case KeyEvent.VK_D: engine.setRight(false); break;
-            case KeyEvent.VK_UP: case KeyEvent.VK_W: case KeyEvent.VK_SPACE: engine.setJump(false); break;
+            case KeyEvent.VK_LEFT: case KeyEvent.VK_A: left = false; break;
+            case KeyEvent.VK_RIGHT: case KeyEvent.VK_D: right = false; break;
+            case KeyEvent.VK_UP: case KeyEvent.VK_W: case KeyEvent.VK_SPACE: jump = false; break;
             default: break;
         }
     }
 
     @Override
-    public synchronized void keyTyped(KeyEvent e) {
+    public void keyTyped(KeyEvent e) {
         if (screen != Screen.NAME) return;
         char c = e.getKeyChar();
-        if (c >= 32 && c <= 126 && nameBuf.length() < ProfileNameValidator.MAX_LENGTH) nameBuf += c;
+        if (c >= 32 && c <= 126 && nameBuf.length() < NAME_MAX) nameBuf += c;
     }
 }

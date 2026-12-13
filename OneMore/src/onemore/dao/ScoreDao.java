@@ -1,22 +1,17 @@
 package onemore.dao;
 
 import java.util.List;
-import onemore.exception.DatabaseException;
+import onemore.exception.OneMoreException;
 import onemore.model.ScoreEntry;
 
-// Atribusi AI: dibantu Claude (Anthropic) untuk menyusun pola DAO dengan PreparedStatement dan penerjemahan SQLException ke pesan ramah (syarat 5).
-/**
- * Akses data papan skor.
- *
- * <p>Alasan interface: pengendali papan skor hanya bergantung pada kontrak ini, sehingga
- * pengujian JUnit dapat memakai penyimpanan palsu di memori tanpa MySQL, dan penyimpanan
- * bisa diganti tanpa mengubah controller.</p>
- */
+/** Akses data leaderboard. */
 public interface ScoreDao {
+    /** Simpan satu run penuh; mengembalikan id baris baru. */
+    int save(String name, int totalDeaths, int totalTimeMs, int[] levelDeaths) throws OneMoreException;
 
-    /** Simpan satu run penuh milik profil 'profileId'. Mengembalikan id skor baru. */
-    int saveRun(int profileId, int totalDeaths, int totalTimeMs, int[] levelDeaths) throws DatabaseException;
+    /** Skor terbaik, sudah urut peringkat, maksimal {@code limit} baris. */
+    List<ScoreEntry> findTop(int limit) throws OneMoreException;
 
-    /** Skor terbaik menurut {@link ScoreEntry#BY_RANK}, paling banyak 'limit' baris. */
-    List<ScoreEntry> findTop(int limit) throws DatabaseException;
+    /** Hapus satu skor (dipakai layar admin). */
+    void delete(int id) throws OneMoreException;
 }

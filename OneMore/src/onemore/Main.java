@@ -6,13 +6,12 @@ import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 import onemore.view.GamePanel;
 
-// Atribusi AI: dibantu Claude (Anthropic) untuk memperbarui titik masuk: penutupan jendela menghentikan loop dengan aman (syarat 6).
 /** Titik masuk aplikasi One More. */
 public class Main {
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
-            final JFrame frame = new JFrame("One More");
-            final GamePanel panel = new GamePanel();
+            JFrame frame = new JFrame("One More");
+            GamePanel panel = new GamePanel();
             frame.add(panel);
             frame.pack();
             frame.setResizable(false);
@@ -21,7 +20,7 @@ public class Main {
             frame.addWindowListener(new WindowAdapter() {
                 @Override
                 public void windowClosing(WindowEvent e) {
-                    panel.shutdown();      // hentikan loop game dengan aman, simpan progres
+                    panel.stop();            // hentikan game loop dulu, baru keluar
                     frame.dispose();
                     System.exit(0);
                 }

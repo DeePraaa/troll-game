@@ -1,17 +1,15 @@
 package onemore.model;
 
 import java.awt.Rectangle;
-import java.awt.geom.Rectangle2D;
 
-// Atribusi AI: dibantu Claude (Anthropic) untuk memisahkan logika dari kode gambar: file ini dipecah dari Trap.java asli, draw() dipindah ke view/TrapPainters (syarat 7, syarat khusus game).
 /** Duri atap yang jatuh begitu pemain lewat di bawahnya. Huruf: D */
 public class DropSpike extends Trap {
-    private boolean falling = false, stuck = false;
-    private double offY = 0, vel = 0;
+    public boolean falling = false, stuck = false;
+    public double offY = 0, vel = 0;
 
-    DropSpike(int c, int r) { super(c, r); }
+    public DropSpike(int c, int r) { super(c, r); }
 
-    void update(Player p) {
+    public void update(Player p) {
         if (!falling && sees(p)) falling = true;
         if (falling && !stuck) {
             vel = Math.min(vel + 0.8, 18);
@@ -43,7 +41,7 @@ public class DropSpike extends Trap {
         return true;
     }
 
-    boolean isDeadly() { return true; }
-    Rectangle getBounds() { return new Rectangle(x + 8, y + (int) offY + 4, T - 16, T - 4); }
-    public double getOffY() { return offY; }
+    public boolean isDeadly() { return true; }
+    public Rectangle getBounds() { return new Rectangle(x + 8, y + (int) offY + 4, T - 16, T - 4); }
+
 }
